@@ -1,126 +1,754 @@
+
 import streamlit as st
 import pandas as pd
 import numpy as np
-import matplotlib.pyplot as plt
+import plotly.express as px
+import plotly.graph_objects as go
+import io
+import warnings
+
 from sklearn.model_selection import train_test_split
-from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
-from sklearn.metrics import r2_score, mean_squared_error, accuracy_score, f1_score, confusion_matrix
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.impute import SimpleImputer
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import r2_score, mean_absolute_error, mean_squared_error
 
-st.set_page_config(page_title="Data Analyzer Pro", layout="wide")
-st.title("Data Analyzer Pro")
+warnings.filterwarnings("ignore")
 
-file = st.file_uploader("Upload a CSV file", type=["csv"])
-if not file:
-    st.info("Upload a CSV file to begin.")
+# ==========================================
+# PAGE CONFIGURATION
+# ==========================================
+
+st.set_page_config(
+    page_title="Data Analyser Pro",
+    page_icon="📊",
+    layout="wide"
+)
+
+# ==========================================
+# CUSTOM DESIGN
+# ==========================================
+
+st.markdown("""
+<style>
+.stApp {
+    background-color: #0B1120;
+    color: #F1F5F9;
+}
+[data-testid="stSidebar"] {
+    background-color: #111827;
+}
+.main-title {
+    font-size: 38px;
+    font-weight: 800;
+    color: #60A5FA;
+}
+.subtitle {
+    color: #94A3B8;
+    font-size: 15px;
+}
+div[data-testid="stMetric"] {
+    background: #172033;
+    border: 1px solid #334155;
+    padding: 15px;
+    border-radius: 12px;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# ==========================================
+# HEADER
+# ==========================================
+
+st.markdown(
+    '<div class="main-title">📊 DATA ANALYSER PRO</div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="subtitle">Advanced Analytics | Statistical Intelligence | Machine Learning</div>',
+    unsafe_allow_html=True
+)
+
+# ==========================================
+# SIDEBAR
+# ==========================================
+
+st.sidebar.title("CONTROL PANEL")
+
+uploaded_file = st.sidebar.file_uploader(
+    "Upload CSV or Excel Dataset",
+    type=["csv", "xlsx", "xls"]
+)
+
+st.sidebar.markdown("---")
+st.sidebar.info("Professional Data Analytics Platform")
+
+# ==========================================
+# DATA LOADING
+# ==========================================
+
+@st.cache_data(show_spinner=False)
+def load_data(file_bytes, filename):
+    buffer = io.BytesIO(file_bytes)
+
+    if filename.lower().endswith(".csv"):
+        return pd.read_csv(buffer)
+
+    return pd.read_excel(buffer)
+
+
+if uploaded_file is None:
+
+    st.title("Welcome to Data Analyser Pro")
+
+    st.write("""
+    Upload your dataset to access:
+
+    - Interactive Plotly visualisations
+    - Advanced statistical analysis
+    - Correlation heatmaps
+    - 3D scatter plots
+    - Data cleaning
+    - Machine learning prediction
+    - Excel and CSV export
+    """)
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric("Chart Engine", "Plotly")
+    c2.metric("ML Engine", "Scikit-learn")
+    c3.metric("Platform", "Streamlit")
+
     st.stop()
 
-df = pd.read_csv(file)
-rows, cols = df.shape
-num_cols = df.select_dtypes(include="number").columns.tolist()
-cat_cols = [c for c in df.columns if c not in num_cols and df[c].nunique() <= 12]
+try:
+    df_original = load_data(
+        uploaded_file.getvalue(),
+        uploaded_file.name
+    )
+except Exception as e:
+    st.error(f"File loading error: {e}")
+    st.stop()
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["Overview", "Charts", "Correlation", "Model", "Data"])
+if df_original.empty:
+    st.error("Your dataset is empty.")
+    st.stop()
 
-with tab1:
-    missing = int(df.isna().sum().sum())
-    dups = int(df.duplicated().sum())
-    score = round(100 * (0.7 * (1 - missing / (rows * cols)) + 0.3 * (1 - dups / rows)))
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Rows", rows)
-    c2.metric("Columns", cols)
-    c3.metric("Missing cells", missing)
-    c4.metric("Duplicates", dups)
-    c5.metric("Quality score", f"{score}/100")
-    st.subheader("Column summary")
-    summary = pd.DataFrame({"type": df.dtypes.astype(str), "missing": df.isna().sum(), "unique": df.nunique()})
-    st.dataframe(summary)
-    st.subheader("Statistics")
-    st.dataframe(df.describe().T)
+df = df_original.copy()
 
-with tab2:
-    st.subheader("Category shares")
-    for c in cat_cols[:4]:
-        fig, ax = plt.subplots(figsize=(4, 4))
-        df[c].value_counts().head(7).plot.pie(autopct="%1.0f%%", ax=ax)
-        ax.set_ylabel("")
-        ax.set_title(c)
-        st.pyplot(fig)
-    st.subheader("Distributions")
-    for c in num_cols[:4]:
-        fig, ax = plt.subplots(figsize=(5, 3))
-        ax.hist(df[c].dropna(), bins=20)
-        ax.set_title(c)
-        st.pyplot(fig)
-    if len(num_cols) >= 2:
-        st.subheader("Relationship explorer")
-        x = st.selectbox("X axis", num_cols)
-        y = st.selectbox("Y axis", num_cols, index=1)
-        fig, ax = plt.subplots(figsize=(6, 4))
-        ax.scatter(df[x], df[y], alpha=0.5)
-        ax.set_xlabel(x)
-        ax.set_ylabel(y)
-        st.pyplot(fig)
+# Remove duplicate column names safely
+df.columns = pd.io.parsers.ParserBase(
+    {"names": df.columns}
+)._maybe_dedup_names(df.columns) if df.columns.duplicated().any() else df.columns
 
-with tab3:
-    if len(num_cols) >= 2:
-        corr = df[num_cols].corr()
-        fig, ax = plt.subplots(figsize=(7, 5))
-        im = ax.imshow(corr, cmap="coolwarm", vmin=-1, vmax=1)
-        ax.set_xticks(range(len(num_cols)))
-        ax.set_xticklabels(num_cols, rotation=45, ha="right")
-        ax.set_yticks(range(len(num_cols)))
-        ax.set_yticklabels(num_cols)
-        for i in range(len(num_cols)):
-            for j in range(len(num_cols)):
-                ax.text(j, i, f"{corr.iloc[i, j]:.2f}", ha="center", va="center", fontsize=8)
-        fig.colorbar(im)
-        st.pyplot(fig)
-    else:
-        st.write("Need at least two numeric columns.")
+numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
 
-with tab4:
-    target = st.selectbox("Column to predict", df.columns)
-    if st.button("Train model"):
-        data = df.dropna(subset=[target])
-        X = data.drop(columns=[target])
-        drop = [c for c in X.columns if X[c].dtype == "object" and X[c].nunique() > 20]
-        X = pd.get_dummies(X.drop(columns=drop), drop_first=True)
-        X = X.fillna(X.median(numeric_only=True)).fillna(0)
-        y = data[target]
-        if len(X) < 20 or X.shape[1] == 0:
-            st.error("Not enough rows or usable columns to train.")
-            st.stop()
-        is_reg = pd.api.types.is_numeric_dtype(y) and y.nunique() > 10
-        X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
-        if is_reg:
-            model = RandomForestRegressor(n_estimators=100, random_state=42)
-            model.fit(X_tr, y_tr)
-            pred = model.predict(X_te)
-            m1, m2 = st.columns(2)
-            m1.metric("R2 score", f"{r2_score(y_te, pred):.3f}")
-            m2.metric("RMSE", f"{np.sqrt(mean_squared_error(y_te, pred)):.2f}")
-            fig, ax = plt.subplots(figsize=(5, 4))
-            ax.scatter(y_te, pred, alpha=0.5)
-            lims = [min(y_te.min(), pred.min()), max(y_te.max(), pred.max())]
-            ax.plot(lims, lims, color="red")
-            ax.set_xlabel("Actual")
-            ax.set_ylabel("Predicted")
-            st.pyplot(fig)
+categorical_cols = df.select_dtypes(
+    include=["object", "category", "bool", "string"]
+).columns.tolist()
+
+all_cols = df.columns.tolist()
+
+# ==========================================
+# OVERVIEW
+# ==========================================
+
+st.markdown("## DATASET OVERVIEW")
+
+c1, c2, c3, c4 = st.columns(4)
+
+c1.metric("Total Records", f"{len(df):,}")
+c2.metric("Total Variables", f"{len(df.columns):,}")
+c3.metric("Missing Values", f"{df.isna().sum().sum():,}")
+c4.metric("Duplicate Rows", f"{df.duplicated().sum():,}")
+
+st.markdown("---")
+
+tabs = st.tabs([
+    "Dashboard",
+    "Data Explorer",
+    "Visual Analytics",
+    "Statistics",
+    "Machine Learning",
+    "Data Cleaning",
+    "Export"
+])
+
+# ==========================================
+# TAB 1 - DASHBOARD
+# ==========================================
+
+with tabs[0]:
+
+    st.subheader("Dataset Intelligence Dashboard")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        dtype_counts = df.dtypes.astype(str).value_counts()
+
+        fig = px.pie(
+            names=dtype_counts.index,
+            values=dtype_counts.values,
+            hole=0.55,
+            template="plotly_dark",
+            title="Data Type Distribution"
+        )
+
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+
+        missing = df.isna().sum()
+        missing = missing[missing > 0]
+
+        if not missing.empty:
+
+            fig = px.bar(
+                x=missing.index,
+                y=missing.values,
+                template="plotly_dark",
+                title="Missing Value Distribution"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
         else:
-            model = RandomForestClassifier(n_estimators=100, random_state=42)
-            model.fit(X_tr, y_tr)
-            pred = model.predict(X_te)
-            m1, m2 = st.columns(2)
-            m1.metric("Accuracy", f"{accuracy_score(y_te, pred) * 100:.1f}%")
-            m2.metric("Macro F1", f"{f1_score(y_te, pred, average='macro'):.3f}")
-            st.write("Confusion matrix (rows actual, columns predicted)")
-            cm = confusion_matrix(y_te, pred, labels=model.classes_)
-            st.dataframe(pd.DataFrame(cm, index=model.classes_, columns=model.classes_))
-        st.subheader("Most important features")
-        imp = pd.Series(model.feature_importances_, index=X.columns).sort_values().tail(10)
-        fig, ax = plt.subplots(figsize=(6, 4))
-        imp.plot.barh(ax=ax)
-        st.pyplot(fig)
+            st.success("No missing values detected.")
 
-with tab5:
-    st.dataframe(df)
+    if numeric_cols:
+        st.subheader("Numerical Summary")
+        st.dataframe(
+            df[numeric_cols].describe().T,
+            use_container_width=True
+        )
+
+# ==========================================
+# TAB 2 - DATA EXPLORER
+# ==========================================
+
+with tabs[1]:
+
+    st.subheader("Dataset Explorer")
+
+    st.dataframe(
+        df,
+        use_container_width=True,
+        height=400
+    )
+
+    info = pd.DataFrame({
+        "Column": df.columns,
+        "Data Type": df.dtypes.astype(str).values,
+        "Non Null": df.notna().sum().values,
+        "Missing": df.isna().sum().values,
+        "Unique": df.nunique().values
+    })
+
+    st.subheader("Column Information")
+
+    st.dataframe(info, use_container_width=True)
+
+    st.subheader("Descriptive Statistics")
+
+    st.dataframe(
+        df.describe(include="all").T,
+        use_container_width=True
+    )
+
+# ==========================================
+# TAB 3 - VISUAL ANALYTICS
+# ==========================================
+
+with tabs[2]:
+
+    st.subheader("Advanced Visual Analytics")
+
+    if not numeric_cols:
+        st.warning("No numerical columns available.")
+    else:
+
+        chart = st.selectbox(
+            "Choose Chart",
+            [
+                "Scatter Plot",
+                "Line Chart",
+                "Bar Chart",
+                "Histogram",
+                "Box Plot",
+                "Violin Plot",
+                "3D Scatter Plot",
+                "Correlation Heatmap",
+                "Scatter Matrix",
+                "Treemap",
+                "Sunburst",
+                "Density Contour"
+            ]
+        )
+
+        if chart == "Scatter Plot":
+
+            x = st.selectbox("X Axis", numeric_cols, key="sx")
+            y = st.selectbox("Y Axis", numeric_cols, key="sy")
+
+            color = st.selectbox(
+                "Color Group",
+                ["None"] + categorical_cols,
+                key="sc"
+            )
+
+            fig = px.scatter(
+                df,
+                x=x,
+                y=y,
+                color=None if color == "None" else color,
+                trendline="ols" if len(df) > 2 else None,
+                template="plotly_dark",
+                title=f"{y} vs {x}"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Line Chart":
+
+            x = st.selectbox("X Axis", all_cols, key="lx")
+            y = st.selectbox("Y Axis", numeric_cols, key="ly")
+
+            fig = px.line(
+                df,
+                x=x,
+                y=y,
+                markers=True,
+                template="plotly_dark"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Bar Chart":
+
+            x = st.selectbox("Category", all_cols, key="bx")
+            y = st.selectbox("Value", numeric_cols, key="by")
+
+            grouped = df.groupby(
+                x, dropna=False
+            )[y].mean().reset_index()
+
+            fig = px.bar(
+                grouped,
+                x=x,
+                y=y,
+                color=y,
+                template="plotly_dark"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Histogram":
+
+            x = st.selectbox("Variable", numeric_cols, key="hx")
+
+            fig = px.histogram(
+                df,
+                x=x,
+                marginal="box",
+                nbins=40,
+                template="plotly_dark"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Box Plot":
+
+            x = st.selectbox("Variable", numeric_cols, key="boxx")
+
+            group = st.selectbox(
+                "Group By",
+                ["None"] + categorical_cols,
+                key="boxg"
+            )
+
+            fig = px.box(
+                df,
+                y=x,
+                x=None if group == "None" else group,
+                points="outliers",
+                template="plotly_dark"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Violin Plot":
+
+            x = st.selectbox("Variable", numeric_cols, key="vx")
+
+            group = st.selectbox(
+                "Group By",
+                ["None"] + categorical_cols,
+                key="vg"
+            )
+
+            fig = px.violin(
+                df,
+                y=x,
+                x=None if group == "None" else group,
+                box=True,
+                points="outliers",
+                template="plotly_dark"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "3D Scatter Plot":
+
+            if len(numeric_cols) < 3:
+                st.warning("Three numerical columns are required.")
+            else:
+
+                x = st.selectbox("X", numeric_cols, key="3x")
+                y = st.selectbox("Y", numeric_cols, key="3y")
+                z = st.selectbox("Z", numeric_cols, key="3z")
+
+                fig = px.scatter_3d(
+                    df,
+                    x=x,
+                    y=y,
+                    z=z,
+                    template="plotly_dark"
+                )
+
+                st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Correlation Heatmap":
+
+            if len(numeric_cols) < 2:
+                st.warning("At least two numerical columns are required.")
+            else:
+
+                corr = df[numeric_cols].corr()
+
+                fig = px.imshow(
+                    corr,
+                    text_auto=".2f",
+                    color_continuous_scale="RdBu_r",
+                    zmin=-1,
+                    zmax=1,
+                    template="plotly_dark",
+                    title="Correlation Matrix"
+                )
+
+                st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Scatter Matrix":
+
+            selected = st.multiselect(
+                "Select Variables (maximum 6)",
+                numeric_cols,
+                default=numeric_cols[:min(4, len(numeric_cols))]
+            )
+
+            if 2 <= len(selected) <= 6:
+
+                fig = px.scatter_matrix(
+                    df,
+                    dimensions=selected,
+                    template="plotly_dark"
+                )
+
+                st.plotly_chart(fig, use_container_width=True)
+
+            else:
+                st.info("Select 2 to 6 variables.")
+
+        elif chart == "Treemap":
+
+            if not categorical_cols:
+                st.warning("Categorical columns are required.")
+            else:
+
+                category = st.selectbox(
+                    "Category",
+                    categorical_cols,
+                    key="tc"
+                )
+
+                value = st.selectbox(
+                    "Value",
+                    numeric_cols,
+                    key="tv"
+                )
+
+                grouped = df.groupby(
+                    category, dropna=False
+                )[value].sum().reset_index()
+
+                grouped[category] = grouped[category].astype(str)
+
+                fig = px.treemap(
+                    grouped,
+                    path=[category],
+                    values=value,
+                    template="plotly_dark"
+                )
+
+                st.plotly_chart(fig, use_container_width=True)
+
+        elif chart == "Sunburst":
+
+            if len(categorical_cols) < 2:
+                st.warning("Two categorical columns are required.")
+            else:
+
+                categories = st.multiselect(
+                    "Hierarchy",
+                    categorical_cols,
+                    default=categorical_cols[:2]
+                )
+
+                value = st.selectbox(
+                    "Numerical Value",
+                    numeric_cols,
+                    key="sv"
+                )
+
+                if len(categories) in [2, 3]:
+
+                    grouped = df.groupby(
+                        categories, dropna=False
+                    )[value].sum().reset_index()
+
+                    for c in categories:
+                        grouped[c] = grouped[c].astype(str)
+
+                    fig = px.sunburst(
+                        grouped,
+                        path=categories,
+                        values=value,
+                        template="plotly_dark"
+                    )
+
+                    st.plotly_chart(fig, use_container_width=True)
+
+                else:
+                    st.info("Select 2 or 3 hierarchy columns.")
+
+        elif chart == "Density Contour":
+
+            if len(numeric_cols) < 2:
+                st.warning("Two numerical columns are required.")
+            else:
+
+                x = st.selectbox("X", numeric_cols, key="dx")
+                y = st.selectbox("Y", numeric_cols, key="dy")
+
+                fig = px.density_contour(
+                    df,
+                    x=x,
+                    y=y,
+                    template="plotly_dark"
+                )
+
+                fig.update_traces(
+                    contours_coloring="fill",
+                    contours_showlabels=True
+                )
+
+                st.plotly_chart(fig, use_container_width=True)
+
+# ==========================================
+# TAB 4 - STATISTICS
+# ==========================================
+
+with tabs[3]:
+
+    st.subheader("Statistical Intelligence")
+
+    if numeric_cols:
+
+        variable = st.selectbox(
+            "Select Variable",
+            numeric_cols,
+            key="statvar"
+        )
+
+        series = df[variable].dropna()
+
+        if len(series) > 0:
+
+            c1, c2, c3, c4 = st.columns(4)
+
+            c1.metric("Mean", f"{series.mean():,.3f}")
+            c2.metric("Median", f"{series.median():,.3f}")
+            c3.metric("Std Dev", f"{series.std():,.3f}")
+            c4.metric("Variance", f"{series.var():,.3f}")
+
+            fig = px.histogram(
+                series,
+                nbins=40,
+                marginal="violin",
+                template="plotly_dark",
+                title="Distribution Analysis"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+            c1, c2 = st.columns(2)
+
+            c1.metric("Skewness", f"{series.skew():.4f}")
+            c2.metric("Kurtosis", f"{series.kurt():.4f}")
+
+            percentiles = pd.DataFrame({
+                "Percentile": [0, 10, 25, 50, 75, 90, 95, 99, 100],
+                "Value": [
+                    series.quantile(p / 100)
+                    for p in [0, 10, 25, 50, 75, 90, 95, 99, 100]
+                ]
+            })
+
+            st.subheader("Percentile Analysis")
+            st.dataframe(percentiles, use_container_width=True)
+
+        else:
+            st.info("No valid numerical observations.")
+
+    else:
+        st.warning("No numerical variables found.")
+
+# ==========================================
+# TAB 5 - MACHINE LEARNING
+# ==========================================
+
+with tabs[4]:
+
+    st.subheader("Machine Learning Laboratory")
+
+    st.write(
+        "Train a Random Forest regression model using your dataset."
+    )
+
+    if len(numeric_cols) < 1 or len(df) < 10:
+
+        st.warning(
+            "At least one numerical target and 10 rows are required."
+        )
+
+    else:
+
+        target = st.selectbox(
+            "Select Prediction Target",
+            numeric_cols,
+            key="target"
+        )
+
+        features = st.multiselect(
+            "Select Input Features",
+            [c for c in all_cols if c != target],
+            default=[
+                c for c in all_cols
+                if c != target
+            ][:min(5, len(all_cols)-1)]
+        )
+
+        test_size = st.slider(
+            "Test Data Percentage",
+            min_value=10,
+            max_value=40,
+            value=20
+        )
+
+        if st.button("🚀 Train Machine Learning Model"):
+
+            if not features:
+                st.error("Select at least one input feature.")
+
+            else:
+
+                try:
+
+                    model_data = df[features + [target]].copy()
+
+                    model_data[target] = pd.to_numeric(
+                        model_data[target],
+                        errors="coerce"
+                    )
+
+                    model_data = model_data.dropna(
+                        subset=[target]
+                    )
+
+                    X = model_data[features]
+                    y = model_data[target]
+
+                    if len(model_data) < 10:
+                        raise ValueError(
+                            "Not enough valid observations."
+                        )
+
+                    num_features = X.select_dtypes(
+                        include=np.number
+                    ).columns.tolist()
+
+                    cat_features = [
+                        c for c in features
+                        if c not in num_features
+                    ]
+
+                    transformers = []
+
+                    if num_features:
+                        num_pipeline = Pipeline([
+                            ("imputer", SimpleImputer(strategy="median"))
+                        ])
+
+                        transformers.append(
+                            ("num", num_pipeline, num_features)
+                        )
+
+                    if cat_features:
+                        cat_pipeline = Pipeline([
+                            ("imputer", SimpleImputer(strategy="most_frequent")),
+                            ("encoder", OneHotEncoder(handle_unknown="ignore"))
+                        ])
+
+                        transformers.append(
+                            ("cat", cat_pipeline, cat_features)
+                        )
+
+                    preprocessor = ColumnTransformer(
+                        transformers=transformers
+                    )
+
+                    X_train, X_test, y_train, y_test = train_test_split(
+                        X,
+                        y,
+                        test_size=test_size / 100,
+                        random_state=42
+                    )
+
+                    pipeline = Pipeline([
+                        ("preprocessor", preprocessor),
+                        ("model", RandomForestRegressor(
+                            n_estimators=200,
+                            random_state=42,
+                            n_jobs=-1
+                        ))
+                    ])
+
+                    with st.spinner("Training model..."):
+
+                        pipeline.fit(X_train, y_train)
+
+                        predictions = pipeline.predict(X_test)
+
+                    r2 = r2_score(y_test, predictions)
+                    mae = mean_absolute_error(y_test, predictions)
+                    rmse = np.sqrt(
+                        mean_squared_error(y_test, predictions)
+                    )
+
+                    st.session_state["ml_results"] = {
+                        "actual": y_test.to_numpy(),
+                        "pr
